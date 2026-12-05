@@ -1,0 +1,16 @@
+# ROM input jars
+/framework.jar
+/services.jar
+
+# Build outputs
+/out/
+/kaori/out/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# Temp files
+*.tmp
+*.bak

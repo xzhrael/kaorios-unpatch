@@ -1,0 +1,6 @@
+id=hos3_kaorios_unpatch
+name=HOS3 Kaorios-Toolbox Unpatch
+version=v1.0.0
+versionCode=100
+author=luca
+description=Replaces HOS3 CN framework.jar and services.jar with unpatched builds and hides built-in KaoriosToolbox.
