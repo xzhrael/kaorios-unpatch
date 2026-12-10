@@ -1,6 +1,6 @@
 # kaorios-unpatch
 
-Your ROM ships with a built-in app that hooks the Android framework. kaorios-unpatch takes the hooks out, then hands you a flashable module that keeps them out.
+Some of port ROM ships with a built-in app that hooks the Android framework. kaorios-unpatch takes the hooks out, then hands you a flashable module that keeps them out.
 
 Bahasa Indonesia: [README.id.md](README.id.md).
 
