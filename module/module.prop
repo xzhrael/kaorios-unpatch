@@ -1,6 +1,6 @@
 id=hos3_kaorios_unpatch
 name=HOS3 Kaorios-Toolbox Unpatch
-version=v2.0.0
-versionCode=200
+version=v2.0.1
+versionCode=201
 author=luca
 description=Patches framework.jar and services.jar at install time, auto-detects the Kaorios generation, and hides KaoriosToolbox systemlessly. Flash from a root manager app.

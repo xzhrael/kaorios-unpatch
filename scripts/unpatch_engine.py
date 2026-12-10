@@ -159,7 +159,11 @@ def _find_guard_block(site: HookCallSite) -> PatchAction | None:
         return None
     last_guarded = insns[target_idx - 1]
     if last_guarded.opcode not in RETURN_OPCODES:
-        return None
+        # Compiler-generated guards end the hook path with `goto <after stock>` instead of
+        # `return`. Erasing the goto makes execution fall through into the stock code.
+        goto_target = _branch_target_unit(last_guarded)
+        if last_guarded.opcode not in (0x28, 0x29, 0x2A) or goto_target is None or goto_target < target_unit:
+            return None
 
     # Expand backwards over leading Kaorios if-eqz null checks sharing the exact same target_unit
     # (e.g., ComputerEngine.shouldFilterApplication visibility block or v1.0.9 currentPackageName).
@@ -253,8 +257,20 @@ def _build_patch_action(site: HookCallSite) -> PatchAction:
     raise ValueError(
         f"Unsupported hook pattern in {site.dex_name}: "
         f"{site.caller_class}->{site.caller_method}{site.caller_proto} calls {site.target.full_sig} "
-        f"at code unit {call_instr.unit_offset}"
+        f"at code unit {call_instr.unit_offset} [{_describe_site(site)}]"
     )
+
+
+def _describe_site(site: HookCallSite) -> str:
+    """Compact instruction dump around the hook call so an install log shows the real shape."""
+    from_idx = max(0, site.call_unit_index - 4)
+    to_idx = min(len(site.instructions), site.call_unit_index + 12)
+    parts = []
+    for i in range(from_idx, to_idx):
+        ins = site.instructions[i]
+        marker = "*" if i == site.call_unit_index else ""
+        parts.append(f"{marker}u{ins.unit_offset}:0x{ins.opcode:02x}")
+    return " ".join(parts)
 
 
 def _apply_dex_patches(dex_name: str, raw_dex: bytes, inspection: DexInspection) -> tuple[bytes, list[str]]:

@@ -111,6 +111,8 @@ def build_test_jars(td: Path) -> dict[str, Path]:
     jars["v1.0.9"] = wrap(ROOT / "kaori/1.0.9/classes-V1.0.9.dex", "v109")
     jars["v2.0.3"] = wrap(ROOT / "kaori/2.0.3/classes_V2.0.3.9-2.dex", "v203")
     jars["v2.0.6"] = wrap(ROOT / "kaori/2.0.6+/classes.dex", "v206")
+    # Compiler-generated guard: hook path ends in `goto <stock>` instead of `return`.
+    jars["guard_goto"] = wrap(ROOT / "scripts/testdata/guard_goto.dex", "guard_goto")
 
     clean = td / "clean.jar"
     with zipfile.ZipFile(clean, "w", zipfile.ZIP_DEFLATED) as z:

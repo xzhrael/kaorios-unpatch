@@ -316,7 +316,7 @@ public class Unpatcher {
             if (pos + width > unitCount) throw new IllegalArgumentException(
                     String.format("Truncated Dalvik opcode 0x%02x at unit %d/%d", opcode, pos, unitCount));
             int[] raw = Arrays.copyOfRange(units, pos, pos + width);
-            decoded.add(new Instr(insnsFileOffset + pos * 2, insnsFileOffset + pos * 2, opcode, width, raw));
+            decoded.add(new Instr(pos, insnsFileOffset + pos * 2, opcode, width, raw));
             pos += width;
         }
         return decoded.toArray(new Instr[0]);
@@ -713,7 +713,14 @@ public class Unpatcher {
             }
         }
         if (targetIdx == null || targetIdx <= branchIdx + 1) return null;
-        if (!RETURN_OPCODES.contains(insns[targetIdx - 1].opcode)) return null;
+        Instr lastGuarded = insns[targetIdx - 1];
+        if (!RETURN_OPCODES.contains(lastGuarded.opcode)) {
+            // Compiler-generated guards end the hook path with `goto <after stock>` instead of
+            // `return`. Erasing the goto makes execution fall through into the stock code.
+            boolean isGoto = lastGuarded.opcode == 0x28 || lastGuarded.opcode == 0x29 || lastGuarded.opcode == 0x2A;
+            Integer gotoTarget = branchTargetUnit(lastGuarded);
+            if (!isGoto || gotoTarget == null || gotoTarget < targetUnit) return null;
+        }
 
         int startIdx = idx;
         if (site.target.name.equals("shouldHideAppListForCaller")) {
@@ -799,7 +806,22 @@ public class Unpatcher {
         throw new IllegalArgumentException(
                 "Unsupported hook pattern in " + site.dexName + ": " + site.callerClass + "->"
                         + site.callerMethod + site.callerProto + " calls " + site.target.fullSig()
-                        + " at code unit " + call.unitOffset);
+                        + " at code unit " + call.unitOffset + " [" + describeSite(site) + "]");
+    }
+
+    // Compact instruction dump around the hook call so an install log shows the real shape.
+    static String describeSite(HookCallSite site) {
+        int from = Math.max(0, site.callUnitIndex - 4);
+        int to = Math.min(site.instructions.length, site.callUnitIndex + 12);
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < to; i++) {
+            Instr ins = site.instructions[i];
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(i == site.callUnitIndex ? "*" : "")
+                    .append("u").append(ins.unitOffset)
+                    .append(":0x").append(String.format("%02x", ins.opcode));
+        }
+        return sb.toString();
     }
 
     static Map.Entry<byte[], List<String>> applyDexPatches(String dexName, byte[] raw, DexInspection inspection)

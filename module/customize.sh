@@ -62,7 +62,7 @@ DETECTED=$(printf '%s\n' "$DET_OUT" | sed -n 's/^DETECTED=//p' | head -n 1)
 wait_key() {
   left=$1
   while [ "$left" -gt 0 ]; do
-    ev=$(timeout 1 getevent -ql 2>/dev/null | grep -m1 -E 'KEY_VOLUMEUP|KEY_VOLUMEDOWN') || { left=$((left - 1)); continue; }
+    ev=$( { timeout 1 getevent -ql; } 2>/dev/null | grep -m1 -E 'KEY_VOLUMEUP|KEY_VOLUMEDOWN') || { left=$((left - 1)); continue; }
     case "$ev" in
       *KEY_VOLUMEUP*)   return 0 ;;
       *KEY_VOLUMEDOWN*) return 1 ;;
