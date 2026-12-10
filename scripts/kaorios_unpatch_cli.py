@@ -191,6 +191,17 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="ROM Kaorios version profile (skips interactive prompt when specified).",
     )
+    parser.add_argument(
+        "--inspect",
+        action="store_true",
+        help="Inspect only: print the hook report and exit without writing files.",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory for unpatched JARs and module ZIP (default: <work-dir>/out/output).",
+    )
     return parser.parse_args()
 
 
@@ -202,7 +213,7 @@ def main() -> int:
 
     if not fw_jar.is_file():
         print(f"ERROR: framework.jar not found in {work_dir}", file=sys.stderr)
-        return 1
+        return 2 if args.inspect else 1
 
     fw_inspections = inspect_jar(fw_jar)
     svc_inspections = inspect_jar(svc_jar) if svc_jar.is_file() else []
@@ -217,6 +228,10 @@ def main() -> int:
     else:
         print("\n[services.jar] not present in working directory (skipping).")
 
+    # Exit codes for scripting: 0 = hooks found (work available), 1 = clean, 2 = error.
+    if args.inspect:
+        return 0 if has_work else 1
+
     if not has_work:
         print("\nNo Kaorios-Toolbox hooks or payload classes found.")
         return 0
@@ -225,7 +240,7 @@ def main() -> int:
     if detected and profile != detected:
         print(f"Note: using selected profile {profile} (auto-detected {detected}).")
 
-    out_dir = work_dir / "out" / "output"
+    out_dir = args.out.resolve() if args.out else work_dir / "out" / "output"
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_tag = profile.replace("+", "plus")
     out_zip = out_dir / f"Kaorios_Unpatch_{safe_tag}.zip"
@@ -244,9 +259,13 @@ def main() -> int:
             print(f"  - {src_jar.name}: already clean, skipping")
             continue
         dst_jar = out_dir / src_jar.name
-        report = unpatch_jar(src_jar, dst_jar)
-        _zipalign_jar(dst_jar, zipalign_bin)
-        _verify_with_dexdump(dst_jar, dexdump_bin)
+        try:
+            report = unpatch_jar(src_jar, dst_jar)
+            _zipalign_jar(dst_jar, zipalign_bin)
+            _verify_with_dexdump(dst_jar, dexdump_bin)
+        except (ValueError, RuntimeError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
         reports.append(report)
         processed_jars.append(dst_jar)
 
@@ -275,12 +294,17 @@ def main() -> int:
     return 0
 
 
-if __name__ == "__main__":
+def run() -> int:
+    """Entry point with top-level error reporting, shared by the CLI and the kaorios-unpatch launcher."""
     try:
-        raise SystemExit(main())
+        return main()
     except KeyboardInterrupt:
         print("\nAborted.", file=sys.stderr)
-        raise SystemExit(130)
+        return 130
     except Exception as exc:  # pragma: no cover
         print(f"ERROR: {exc}", file=sys.stderr)
-        raise SystemExit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())
