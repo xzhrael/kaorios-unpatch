@@ -1,54 +1,87 @@
 # kaorios-unpatch
 
-Removes Kaorios-Toolbox hooks from HOS3 CN ROM framework JARs and packages the result as a flashable Magisk/KernelSU/APatch module. Runs on Linux, macOS, and Android Termux.
+Your ROM ships with a built-in app that hooks the Android framework. kaorios-unpatch takes the hooks out, then hands you a flashable module that keeps them out.
 
-Bahasa Indonesia: [README.id.md](README.id.md)
+Works on Linux, macOS, and Android Termux. Bahasa Indonesia: [README.id.md](README.id.md).
 
-## What is Kaorios-Toolbox
+## The problem
 
-Kaorios-Toolbox is a privileged system app (`com.kousei.kaorios`) that ships built into HOS3 CN ROMs. Its payload classes are baked into the ROM's `framework.jar` and `services.jar`, where they hook framework internals:
+HOS3 CN ROMs come with Kaorios-Toolbox (`com.kousei.kaorios`), a privileged app whose payload classes are baked into the ROM's `framework.jar` and `services.jar`. From there it reaches into the framework:
 
-- package list filtering (`shouldHideAppListForCaller`, `filterInstallerPackageName`)
-- system property spoofing (`getSpoofedProperty`)
-- KeyStore certificate chain handling (`KaoriGetCertificateChain`, `CertificateChainIfNeeded`)
-- feature gating (`KaoriFeatureBlock`)
+| Hook | What it touches |
+|------|-----------------|
+| `shouldHideAppListForCaller`, `filterInstallerPackageName` | which apps appear in listings |
+| `getSpoofedProperty` | system property values |
+| `KaoriGetCertificateChain`, `CertificateChainIfNeeded` | KeyStore certificate chains |
+| `KaoriGetKeyEntry`, `OnGetKeyEntry` | key entry access |
+| `KaoriFeatureBlock` | feature gating |
 
-The hooks live in the boot classpath, so disabling or uninstalling the app alone does not remove them. kaorios-unpatch rewrites the JAR bytecode to neutralize the hooks and hides the app, returning the framework to stock behavior.
+The hooks live in the boot classpath. Disabling or uninstalling the app removes none of them.
 
-## How it works
+## The fix
 
-1. **Inspect**: parses every `classes*.dex` in the JARs, resolves the constant pool, and finds every `invoke` instruction that targets a Kaorios class (`Landroid/security/kaorios/`, `Lcom/kousei/framework/`, `Lcom/android/internal/util/kaorios/`).
-2. **Classify**: a DEX that contains only Kaorios payload classes is dropped from the JAR; a DEX that mixes ROM classes with hooks gets its call sites patched in place.
-3. **Patch**: each hook is neutralized by a bytecode rewrite. Void calls become NOPs, early-return guard blocks are erased, filter calls are replaced with a register move that passes the original value through, and boolean checks are replaced with `const/4 v, 0`.
-4. **Verify and package**: DEX SHA-1 and Adler-32 checksums are recomputed, `dexdump` re-scans the result when available, and the JARs are wrapped into a module ZIP using the template in `module/`.
+kaorios-unpatch reads the JARs, finds every call into a Kaorios class, rewrites the bytecode so the original behavior runs instead, and hides the app. The result is a standard Magisk/KernelSU/APatch module.
 
-The source JARs are never modified; all output goes to the output directory.
+```
+framework.jar ─► inspect ─► classify ─► rewrite ─► verify ─► module ZIP
+services.jar      DEX scan    drop or     NOP / move   checksums    flashable
+                              patch in                + dexdump
+                              place                   rescan
+```
 
-## Requirements
+Four rewrite shapes cover the hook patterns the engine detects:
+
+| Shape | Used when | Effect |
+|-------|-----------|--------|
+| `void-nop` | the call returns nothing | the call becomes NOPs |
+| `guard-nop` | the hook sits behind an early-return guard | the whole guard block is erased |
+| `filter-bypass` | the hook filters or transforms a value | replaced with a register move that passes the original value through |
+| `bool-false` | the hook answers a yes/no check | replaced with `const/4 v, 0` |
+
+The source JARs are never modified. All output goes to the output directory.
+
+## What you need
 
 - Python 3.10 or newer
-- Optional: Android SDK build-tools with `zipalign` and `dexdump`. The tool uses them when found in `PATH` or `~/Android/Sdk/build-tools`, and skips those verification steps when absent.
+- The patched `framework.jar` from the ROM; `services.jar` is optional but recommended
+- Optional: Android SDK build-tools with `zipalign` and `dexdump`. The tool finds them in `PATH` or `~/Android/Sdk/build-tools` and skips those verification steps when absent.
 
-## Usage on PC
+## On PC
 
-Put the patched `framework.jar` (required) and `services.jar` (optional) from the ROM into a working directory, then run:
+Put the JARs in a directory and run the launcher from anywhere:
 
 ```bash
 cd /path/to/workdir
 /path/to/kaorios-unpatch
 ```
 
-or:
+The tool prints a per-DEX report, detects the Kaorios generation (v1.0.9, v2.0.3+, v2.0.6+), and asks which profile to use. Press Enter to accept the detection. A real run looks like this:
 
-```bash
-python3 /path/to/kaorios-unpatch/scripts/kaorios_unpatch_cli.py --work-dir /path/to/workdir
+```
+[framework.jar]
+  - classes.dex (DEX 039): dedicated_kaorios, kaorios_classes=547, hooks=0
+
+[services.jar] not present in working directory (skipping).
+
+Unpatching using profile v2.0.3+...
+
+Summary:
+  framework.jar: 0 hook(s) neutralized, dropped_dex=['classes.dex'], mixed_dex=none
+
+Flashable ZIP:    out/output/Kaorios_Unpatch_v2.0.3plus.zip
 ```
 
-The tool inspects the JARs, detects the Kaorios generation (v1.0.9, v2.0.3+, v2.0.6+), and prompts for a profile. Press Enter to accept the detected version. The flashable ZIP lands in `out/output/`.
+Check the result before flashing:
 
-## Usage on Termux
+```bash
+kaorios-unpatch --inspect --work-dir /path/to/workdir
+```
 
-Install the tool and make it available on `PATH`:
+`--inspect` prints the same report and writes nothing.
+
+## On Termux
+
+Install the tool and put it on `PATH`:
 
 ```bash
 pkg install python
@@ -56,7 +89,7 @@ pkg install python
 ln -s ~/kaorios-unpatch/kaorios-unpatch $PREFIX/bin/kaorios-unpatch
 ```
 
-Pull the patched JARs from the rooted device. Paths vary per ROM, so check both locations:
+Pull the patched JARs from the rooted device. Locations vary per ROM, so check both:
 
 ```bash
 mkdir ~/kaorios-work && cd ~/kaorios-work
@@ -70,9 +103,9 @@ The launcher shebang uses `/usr/bin/env`, which `termux-exec` remaps on current 
 
 Parsing DEX in pure Python is slower on a phone than on a PC.
 
-## Flash the module
+## Flash it
 
-Copy the ZIP to the device, install it from the Magisk/KernelSU/APatch manager (Modules, install from storage), and reboot. On install the module removes the built-in app's APK, its permission XMLs, and `libkaoripif.so`, clears the package cache and framework dalvik-cache, and disables/uninstalls `com.kousei.kaorios` for user 0 after boot.
+Install the ZIP from the Magisk/KernelSU/APatch manager (Modules, install from storage) and reboot. During install the module deletes the built-in APK, its permission XMLs, and `libkaoripif.so`, clears the package cache and framework dalvik-cache, and after boot disables and uninstalls `com.kousei.kaorios` for user 0.
 
 ## Options
 
@@ -93,11 +126,11 @@ Copy the ZIP to the device, install it from the Magisk/KernelSU/APatch manager (
 
 ## Rollback
 
-Disable or remove the module in the manager and reboot. The module replaces files through the manager overlay, so removing it restores the original JARs.
+Remove or disable the module in the manager and reboot. The module replaces files through the manager overlay, so removal restores the original JARs. No ROM partition is modified.
 
-## Safety notes
+## Before you flash
 
-Replacing boot classpath JARs can break boot. Keep a copy of the original `framework.jar` and `services.jar` before flashing, and run `--inspect` on the output JARs before installing the module. The first boot after flashing takes longer while ART recompiles the replaced framework.
+Replacing boot classpath JARs can break boot. Keep copies of the original `framework.jar` and `services.jar`, and run `--inspect` on the output JARs before installing the module. The first boot after flashing takes longer while ART recompiles the replaced framework.
 
 ## Repository layout
 

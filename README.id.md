@@ -1,52 +1,85 @@
 # kaorios-unpatch
 
-Menghapus hook Kaorios-Toolbox dari `framework.jar` ROM HOS3 CN dan mengemas hasilnya menjadi modul Magisk/KernelSU/APatch yang bisa di-flash. Jalan di Linux, macOS, dan Termux Android.
+ROM HOS3 CN membawa aplikasi bawaan yang memasang hook di framework Android. kaorios-unpatch melepas hook tersebut, lalu mengemas hasilnya menjadi modul siap-flash yang menjaganya tetap hilang.
 
-English: [README.md](README.md)
+Bekerja di Linux, macOS, dan Termux Android. English: [README.md](README.md).
 
-## Apa itu Kaorios-Toolbox
+## Masalahnya
 
-Kaorios-Toolbox adalah aplikasi sistem berprivileged (`com.kousei.kaorios`) yang ter-bundle di ROM HOS3 CN. Kelas payload-nya ditanam di `framework.jar` dan `services.jar` ROM, lalu memasang hook di bagian dalam framework:
+ROM HOS3 CN membawa Kaorios-Toolbox (`com.kousei.kaorios`), aplikasi berprivileged yang kelas payload-nya ditanam di `framework.jar` dan `services.jar` ROM. Dari sana ia menjangkau bagian dalam framework:
 
-- filter daftar aplikasi (`shouldHideAppListForCaller`, `filterInstallerPackageName`)
-- spoof properti sistem (`getSpoofedProperty`)
-- penanganan certificate chain KeyStore (`KaoriGetCertificateChain`, `CertificateChainIfNeeded`)
-- pembatasan fitur (`KaoriFeatureBlock`)
+| Hook | Yang disentuh |
+|------|---------------|
+| `shouldHideAppListForCaller`, `filterInstallerPackageName` | aplikasi yang muncul di daftar |
+| `getSpoofedProperty` | nilai properti sistem |
+| `KaoriGetCertificateChain`, `CertificateChainIfNeeded` | certificate chain KeyStore |
+| `KaoriGetKeyEntry`, `OnGetKeyEntry` | akses key entry |
+| `KaoriFeatureBlock` | pembatasan fitur |
 
-Hook-nya ada di boot classpath, jadi disable atau uninstall aplikasinya saja tidak menghapusnya. kaorios-unpatch menulis ulang bytecode JAR untuk menetralkan hook dan menyembunyikan aplikasinya, sehingga framework kembali ke perilaku stok.
+Hook-nya ada di boot classpath. Disable atau uninstall aplikasinya tidak menghapus satu pun.
 
-## Cara kerja
+## Solusinya
 
-1. **Inspeksi**: mem-parse setiap `classes*.dex` di JAR, membaca constant pool, dan mencari setiap instruksi `invoke` yang menarget kelas Kaorios (`Landroid/security/kaorios/`, `Lcom/kousei/framework/`, `Lcom/android/internal/util/kaorios/`).
-2. **Klasifikasi**: DEX yang isinya hanya kelas payload Kaorios dibuang dari JAR; DEX yang mencampur kelas ROM dengan hook dipatch di tempatnya.
-3. **Patch**: setiap hook dinetralkan lewat penulisan ulang bytecode. Panggilan void jadi NOP, blok guard early-return dihapus, panggilan filter diganti `move` register yang meneruskan nilai asli, dan pengecekan boolean diganti `const/4 v, 0`.
-4. **Verifikasi dan kemas**: checksum DEX SHA-1 dan Adler-32 dihitung ulang, `dexdump` memindai ulang hasilnya kalau tersedia, lalu JAR dibungkus jadi ZIP modul memakai template di `module/`.
+kaorios-unpatch membaca JAR, mencari setiap panggilan ke kelas Kaorios, menulis ulang bytecode agar perilaku asli yang berjalan, dan menyembunyikan aplikasinya. Hasilnya modul Magisk/KernelSU/APatch biasa.
 
-JAR sumber tidak pernah dimodifikasi; semua output masuk ke direktori output.
+```
+framework.jar ─► inspect ─► classify ─► rewrite ─► verify ─► module ZIP
+services.jar      scan DEX    buang atau  NOP / move   checksum     siap flash
+                              patch di                + rescan
+                              tempatnya               dexdump
+```
 
-## Kebutuhan
+Empat bentuk penulisan ulang mencakup semua pola hook yang dideteksi engine:
+
+| Bentuk | Dipakai saat | Efek |
+|--------|--------------|------|
+| `void-nop` | panggilan tidak mengembalikan apa pun | panggilan jadi NOP |
+| `guard-nop` | hook berada di balik guard early-return | seluruh blok guard dihapus |
+| `filter-bypass` | hook memfilter atau mengubah nilai | diganti `move` register yang meneruskan nilai asli |
+| `bool-false` | hook menjawab pengecekan ya/tidak | diganti `const/4 v, 0` |
+
+JAR sumber tidak pernah dimodifikasi. Semua output masuk ke direktori output.
+
+## Yang dibutuhkan
 
 - Python 3.10 atau lebih baru
-- Opsional: Android SDK build-tools dengan `zipalign` dan `dexdump`. Tool memakainya kalau ditemukan di `PATH` atau `~/Android/Sdk/build-tools`, dan melewati langkah verifikasi itu kalau tidak ada.
+- `framework.jar` hasil patch dari ROM; `services.jar` opsional tapi disarankan
+- Opsional: Android SDK build-tools dengan `zipalign` dan `dexdump`. Tool mencarinya di `PATH` atau `~/Android/Sdk/build-tools`, dan melewati langkah verifikasi itu kalau tidak ada.
 
-## Cara pakai di PC
+## Di PC
 
-Taruh `framework.jar` hasil patch (wajib) dan `services.jar` (opsional) dari ROM ke satu direktori kerja, lalu jalankan:
+Taruh JAR di satu direktori, lalu jalankan launcher dari mana saja:
 
 ```bash
 cd /path/ke/workdir
 /path/ke/kaorios-unpatch
 ```
 
-atau:
+Tool mencetak laporan per-DEX, mendeteksi generasi Kaorios (v1.0.9, v2.0.3+, v2.0.6+), lalu meminta profil. Tekan Enter untuk menerima hasil deteksi. Contoh hasil nyata:
 
-```bash
-python3 /path/ke/kaorios-unpatch/scripts/kaorios_unpatch_cli.py --work-dir /path/ke/workdir
+```
+[framework.jar]
+  - classes.dex (DEX 039): dedicated_kaorios, kaorios_classes=547, hooks=0
+
+[services.jar] tidak ada di direktori kerja (dilewati).
+
+Unpatching using profile v2.0.3+...
+
+Summary:
+  framework.jar: 0 hook(s) neutralized, dropped_dex=['classes.dex'], mixed_dex=none
+
+Flashable ZIP:    out/output/Kaorios_Unpatch_v2.0.3plus.zip
 ```
 
-Tool menginspeksi JAR, mendeteksi generasi Kaorios (v1.0.9, v2.0.3+, v2.0.6+), lalu meminta pilihan profil. Tekan Enter untuk menerima versi hasil deteksi. ZIP siap flash muncul di `out/output/`.
+Periksa hasilnya sebelum flash:
 
-## Cara pakai di Termux
+```bash
+kaorios-unpatch --inspect --work-dir /path/ke/workdir
+```
+
+`--inspect` mencetak laporan yang sama dan tidak menulis apa pun.
+
+## Di Termux
 
 Pasang tool dan daftarkan ke `PATH`:
 
@@ -70,9 +103,9 @@ Shebang launcher memakai `/usr/bin/env`, yang di-remap oleh `termux-exec` pada T
 
 Parsing DEX dengan Python murni lebih lambat di HP daripada di PC.
 
-## Flash modul
+## Flash
 
-Copy ZIP ke device, install dari manager Magisk/KernelSU/APatch (Modules, install from storage), lalu reboot. Saat install, modul menghapus APK aplikasi bawaan, XML permission-nya, dan `libkaoripif.so`, membersihkan package cache dan dalvik-cache framework, serta men-disable/uninstall `com.kousei.kaorios` untuk user 0 setelah boot.
+Install ZIP dari manager Magisk/KernelSU/APatch (Modules, install from storage), lalu reboot. Saat install, modul menghapus APK bawaan, XML permission-nya, dan `libkaoripif.so`, membersihkan package cache dan dalvik-cache framework, serta setelah boot men-disable dan meng-uninstall `com.kousei.kaorios` untuk user 0.
 
 ## Opsi
 
@@ -93,11 +126,11 @@ Copy ZIP ke device, install dari manager Magisk/KernelSU/APatch (Modules, instal
 
 ## Rollback
 
-Disable atau hapus modul di manager, lalu reboot. Modul mengganti file lewat overlay manager, jadi menghapus modul mengembalikan JAR asli.
+Hapus atau disable modul di manager, lalu reboot. Modul mengganti file lewat overlay manager, jadi menghapusnya mengembalikan JAR asli. Tidak ada partisi ROM yang diubah.
 
-## Catatan keamanan
+## Sebelum flash
 
-Mengganti JAR boot classpath bisa bikin device gagal boot. Simpan salinan `framework.jar` dan `services.jar` asli sebelum flashing, dan jalankan `--inspect` ke JAR hasil output sebelum memasang modul. Boot pertama setelah flashing lebih lama karena ART meng-kompilasi ulang framework yang diganti.
+Mengganti JAR boot classpath bisa bikin device gagal boot. Simpan salinan `framework.jar` dan `services.jar` asli, dan jalankan `--inspect` ke JAR hasil output sebelum memasang modul. Boot pertama setelah flashing lebih lama karena ART meng-kompilasi ulang framework yang diganti.
 
 ## Struktur repo
 
