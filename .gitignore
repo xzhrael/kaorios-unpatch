@@ -14,3 +14,7 @@ __pycache__/
 # Temp files
 *.tmp
 *.bak
+
+# Java port build artifacts
+scripts/java/build/
+scripts/java/dexout/

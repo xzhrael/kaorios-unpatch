@@ -4,6 +4,37 @@ Your ROM ships with a built-in app that hooks the Android framework. kaorios-unp
 
 Works on Linux, macOS, and Android Termux. Bahasa Indonesia: [README.id.md](README.id.md).
 
+## On Android: flash and done
+
+For a rooted phone this is the whole procedure:
+
+1. Download the module ZIP from the [releases page](https://github.com/xzhrael/kaorios-unpatch/releases) or build it yourself (see below).
+2. Open your root manager app (Magisk, KernelSU, or APatch), choose Modules, install from storage, pick the ZIP.
+3. The module reads `framework.jar` and `services.jar` from the running ROM, scans them, and shows the detected Kaorios generation.
+4. Press **VOL UP** to accept the detected version, or **VOL DOWN** to pick one yourself. Doing nothing for 10 seconds accepts the detection.
+5. Reboot.
+
+That is the entire flow. The module does not need a PC, Termux, or pre-extracted JARs, and the module you flashed is the end result: it carries the clean JARs in its own overlay, so there is nothing else to install afterwards. Removing the module in the manager restores the stock JARs.
+
+Two limits to know: install the module from the manager app, not from a custom recovery (recovery has no `dalvikvm`, which the module runs on), and the phone needs enough free RAM to parse the JARs, which takes a minute or two on a typical device.
+
+## Building the module ZIP
+
+The module ZIP is a normal zip of the `module/` directory:
+
+```bash
+cd /path/to/kaorios-unpatch/module
+zip -rX ../Kaorios_Unpatch_v2.0.0.zip . -x '*.git*'
+```
+
+`module/unpatcher.dex` is the on-device unpatcher, a Java port of the Python engine. Rebuild it after changing `scripts/java/Unpatcher.java`:
+
+```bash
+scripts/build_unpatcher_dex.sh   # needs javac + d8 (Android SDK build-tools)
+```
+
+The port is kept byte-equivalent with the Python engine; `scripts/test_equivalence.py` patches the same JARs with both and compares every byte.
+
 ## The problem
 
 HOS3 CN ROMs come with Kaorios-Toolbox (`com.kousei.kaorios`), a privileged app whose payload classes are baked into the ROM's `framework.jar` and `services.jar`. From there it reaches into the framework:
@@ -40,7 +71,7 @@ Four rewrite shapes cover the hook patterns the engine detects:
 
 The source JARs are never modified. All output goes to the output directory.
 
-## What you need
+## What you need (PC and Termux)
 
 - Python 3.10 or newer
 - The patched `framework.jar` from the ROM; `services.jar` is optional but recommended
@@ -103,9 +134,9 @@ The launcher shebang uses `/usr/bin/env`, which `termux-exec` remaps on current 
 
 Parsing DEX in pure Python is slower on a phone than on a PC.
 
-## Flash it
+## What the module changes on the phone
 
-Install the ZIP from the Magisk/KernelSU/APatch manager (Modules, install from storage) and reboot. During install the module deletes the built-in APK, its permission XMLs, and `libkaoripif.so`, clears the package cache and framework dalvik-cache, and after boot disables and uninstalls `com.kousei.kaorios` for user 0.
+During install the module deletes the built-in APK, its permission XMLs, and `libkaoripif.so`, clears the package cache and framework dalvik-cache, and after boot disables and uninstalls `com.kousei.kaorios` for user 0.
 
 ## Options
 
@@ -130,7 +161,7 @@ Remove or disable the module in the manager and reboot. The module replaces file
 
 ## Before you flash
 
-Replacing boot classpath JARs can break boot. Keep copies of the original `framework.jar` and `services.jar`, and run `--inspect` on the output JARs before installing the module. The first boot after flashing takes longer while ART recompiles the replaced framework.
+Replacing boot classpath JARs can break boot. For the PC and Termux flows, keep copies of the original `framework.jar` and `services.jar` and run `--inspect` on the output JARs before installing the module. The module flow verifies its own output and aborts the install if verification fails. The first boot after flashing takes longer while ART recompiles the replaced framework.
 
 ## Repository layout
 
@@ -142,7 +173,10 @@ scripts/
   unpatch_engine.py       Bytecode unpatcher (void-nop, guard-nop, filter-bypass, bool-false)
   dex_inspector.py        DEX parser and Kaorios hook detector
   unpatch_kaorios.py      Legacy offset-based v2.0.4.0 script, kept for reference
-module/                   Magisk module template flashed on top of the ROM
+  java/Unpatcher.java     Java port of the engine, runs on-device via dalvikvm
+  build_unpatcher_dex.sh  Compiles the Java port into module/unpatcher.dex
+  test_equivalence.py     Proves the Java port matches the Python engine byte for byte
+module/                   Magisk module template; JARs are patched into it at install time
 kaori/                    Reference material per toolbox version (templates, payload DEXes, APK)
 ```
 
@@ -150,3 +184,4 @@ kaori/                    Reference material per toolbox version (templates, pay
 
 - DEX files that only contain Kaorios payload classes are dropped, and the remaining DEX files are renumbered sequentially so ART never hits a numbering gap.
 - The engine fails closed: a hook pattern it cannot rewrite raises an error, and nothing is written for that JAR.
+- The module keeps the stock JARs untouched on disk. The overlay only applies while the module is enabled, so a ROM update that replaces the JARs simply requires flashing the module again.
